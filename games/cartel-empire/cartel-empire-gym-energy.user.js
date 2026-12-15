@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cartel Empire - Gym Energy
 // @namespace    http://tampermonkey.net/
-// @version      2.1.0
+// @version      2.2.0
 // @description  Left-edge floating widget on the Gym page to top up energy from Cocaine + alcohol, with per-group drug/booster cooldown readouts, and to train in place without a full-page reload.
 // @author       PureVirginPulp [1611]
 // @match        https://cartelempire.online/Gym
@@ -20,7 +20,8 @@
     const DEFAULT_CAP = 24 * 3600;          // fallback cooldown cap (drug + booster share it); real value comes from the game
     const REFRESH_MS = 15000;               // throttle inventory re-fetches on panel open
     const FETCH_TIMEOUT = 6000;             // abort a slow inventory fetch, keep the last-known list
-    const RECONCILE_MS = 60000;             // periodic popover re-read so the clocks stay honest without a reload
+    const RECONCILE_MS = 60000;             // periodic status re-read so the clocks stay honest without a reload
+    const STATUS_RETRY_MS = [0, 1500, 4000]; // post-consume /user/status reads until the new cooldown shows up
     const COKE_LABEL = 'Take Cocaine';      // EXACT match — "Take Tainted Cocaine" is a different item
     // alcohols in tier order (cheapest→priciest); anything unlisted sorts last, stable
     const ALC_ORDER = ['Corana Beer', 'Mexcal Beer', 'Blancoda Tequila', 'Repose Tequila', 'Anejo Tequila', 'Raicilla'];
@@ -30,6 +31,13 @@
     const GROUPS = {
         drug:    { icon: '.drugIcon',    key: 'ceGymCokeCooldown',    cooldownEnd: 0, capSec: DEFAULT_CAP, authAt: 0 },
         booster: { icon: '.boosterIcon', key: 'ceGymBoosterCooldown', cooldownEnd: 0, capSec: DEFAULT_CAP, authAt: 0 },
+    };
+    // Absolute cooldown end (epoch ms) from the game's own /user/status JSON or its socket push.
+    // Units differ (captured live): drugCooldown = epoch SECONDS, boosterCooldown = epoch MS —
+    // the game's own updateDrugStatus multiplies by 1000, updateBoosterStatus doesn't.
+    const STATUS_END = {
+        drug:    (d) => (d && d.drugCooldown != null ? Number(d.drugCooldown) * 1000 : NaN),
+        booster: (d) => (d && d.boosterCooldown != null ? Number(d.boosterCooldown) : NaN),
     };
 
     // ---------- time helpers ----------
@@ -135,7 +143,10 @@
                 applySuccess(data, item);
             } else {
                 // server says maxed → grey the group now; the (possibly lagging) popover may not roll this back
-                if (isMaxCdError(data)) { g.cooldownEnd = Math.max(g.cooldownEnd, Date.now() + g.capSec * 1000); g.authAt = Date.now(); saveCooldown(g); }
+                if (isMaxCdError(data)) {
+                    g.cooldownEnd = Math.max(g.cooldownEnd, Date.now() + g.capSec * 1000); g.authAt = Date.now(); saveCooldown(g);
+                    syncFromStatus(item.group).catch(() => {}); // pull the exact overshoot instead of the cap estimate
+                }
                 setStatus((data && data.statusMsg && data.statusMsg.error) || 'Could not use ' + item.name + '.', 'err');
             }
         } catch (e) {
@@ -160,21 +171,20 @@
 
         // real wording: "Drug cooldown has increased to 26:59:41/24:00:00." (hours run past 24, no day part)
         const g = GROUPS[item.group];
+        const prevEnd = g.cooldownEnd; // the consume must push the clock past this
         const cd = msg.match(/increased to\s*(\d{1,3}(?::\d{2}){2,3})\s*\/\s*(\d{1,2}(?::\d{2}){2,3})/i);
         if (cd) {
             // the message is server truth — mark it so a lagging popover read can't roll the clock back
             g.cooldownEnd = Date.now() + hmsToSec(cd[1]) * 1000; g.capSec = hmsToSec(cd[2]); g.authAt = Date.now(); saveCooldown(g);
         } else if (/cooldown is maxed/i.test(msg)) {
             // real maxed-drink wording: "You drank a Blancoda Tequila, your Alcohol cooldown is maxed!" —
-            // no time given, but maxed is server truth: grey the group now instead of waiting for the popover.
-            // The retries still converge on the exact overshoot (a higher popover read passes the
-            // anti-rollback guard; a stale lower one is rejected).
+            // no time given, but maxed is server truth: grey the group now; the status read below
+            // replaces the cap estimate with the exact overshoot.
             g.cooldownEnd = Math.max(g.cooldownEnd, Date.now() + g.capSec * 1000); g.authAt = Date.now(); saveCooldown(g);
-            [1000, 25000, 65000].forEach((ms) => setTimeout(() => reconcileCooldown(g), ms));
-        } else {
-            // wording missed → the popover is the only source, but it lags AJAX consumes by up to ~1min: retry until fresh
-            [1000, 25000, 65000].forEach((ms) => setTimeout(() => reconcileCooldown(g), ms));
         }
+        // Drinks carry no cooldown time at all (only "You drank a Corana Beer…"), so read the exact
+        // new end from /user/status right away instead of the popover, which lags AJAX consumes by ~1min.
+        syncAfterConsume(item.group, prevEnd);
 
         if (item.count != null) item.count = Math.max(0, item.count - 1);
         setStatus(msg, 'ok');
@@ -259,7 +269,57 @@
         }).finally(() => { training = false; restoreTrainButton(btn); });
     }
 
-    // ---------- cooldown seeding (read each icon's on-show popover, flash-free) ----------
+    // ---------- server cooldown truth: /user/status (the JSON the game's own navbar icons poll) ----------
+    async function fetchStatus() {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT);
+        try {
+            const r = await fetch('/user/status', { cache: 'no-store', credentials: 'same-origin', signal: ctrl.signal });
+            if (!r.ok) throw new Error('status request failed (' + r.status + ')');
+            return await r.json();
+        } finally {
+            clearTimeout(t);
+        }
+    }
+    // Set a group's clock to a server-confirmed absolute end (epoch ms). False if the value is unusable.
+    function applyServerEnd(name, endMs) {
+        if (!Number.isFinite(endMs)) return false;
+        const g = GROUPS[name];
+        g.cooldownEnd = endMs > Date.now() ? endMs : 0;
+        g.authAt = Date.now(); // server truth — the lagging popover fallback may not roll it back
+        if (g.cooldownEnd) saveCooldown(g); else { try { localStorage.removeItem(g.key); } catch (e) {} }
+        return true;
+    }
+    // Pull clocks from /user/status (one group, or both). Resolves to the group names it set;
+    // a group whose field is missing (API changed) is left to the popover fallback.
+    async function syncFromStatus(only) {
+        const d = await fetchStatus();
+        const set = Object.keys(GROUPS).filter((n) => (!only || n === only) && applyServerEnd(n, STATUS_END[n](d)));
+        render();
+        return set;
+    }
+    // A successful consume always grows the cooldown: re-read /user/status until it shows that
+    // (normally the first read), so the bar moves within about a second. A last read that would still
+    // roll a fresh message-parsed clock back is left for the 60s reconcile; an unusable status falls
+    // back to the old popover retries.
+    function syncAfterConsume(name, prevEnd) {
+        const g = GROUPS[name];
+        const attempt = (i) => {
+            fetchStatus().then((d) => {
+                const end = STATUS_END[name](d);
+                if (!Number.isFinite(end)) throw new Error('no ' + name + ' cooldown in status');
+                const grew = end > prevEnd + 1000;
+                const last = i >= STATUS_RETRY_MS.length - 1;
+                if (grew || (last && end >= g.cooldownEnd - 60000)) { applyServerEnd(name, end); render(); }
+                else if (!last) setTimeout(() => attempt(i + 1), STATUS_RETRY_MS[i + 1]);
+            }).catch(() => {
+                [1000, 25000, 65000].forEach((ms) => setTimeout(() => reconcilePopover(g), ms));
+            });
+        };
+        attempt(0);
+    }
+
+    // ---------- fallback: cooldown seeding from each icon's on-show popover, flash-free ----------
     let readingRefs = 0; // ref-count so two concurrent seeds don't unhide each other's popover early
     const beginReading = () => { readingRefs++; document.documentElement.classList.add('ceGym-reading'); };
     const endReading = () => { if (--readingRefs <= 0) { readingRefs = 0; document.documentElement.classList.remove('ceGym-reading'); } };
@@ -304,17 +364,37 @@
             done();
         }
     }
-    // Re-read a group's popover shortly after a consume — cooldown truth without message parsing.
+    // Fallback re-read of a group's popover (only when /user/status is unusable).
     // Skipped while the icon is hidden (no cooldown yet and the icon may not unhide without a reload).
-    function reconcileCooldown(g) {
+    function reconcilePopover(g) {
         const icon = document.querySelector(g.icon);
         if (icon && !icon.classList.contains('d-none')) setTimeout(() => seedCooldown(g, 1), 500);
+    }
+    // popover path for any group /user/status couldn't set; never yank a popover the user is reading
+    function popoverFallback(names) {
+        if (!readingRefs && document.querySelector('.popover.show')) return;
+        names.forEach((n) => reconcilePopover(GROUPS[n]));
     }
     // Keep both clocks honest while the page sits open (cooldowns can change from other tabs/scripts).
     function reconcileAll() {
         if (document.visibilityState !== 'visible') return;
-        if (!readingRefs && document.querySelector('.popover.show')) return; // user is reading a popover — don't yank it
-        Object.keys(GROUPS).forEach((n) => reconcileCooldown(GROUPS[n]));
+        const all = Object.keys(GROUPS);
+        syncFromStatus()
+            .then((set) => popoverFallback(all.filter((n) => !set.includes(n))))
+            .catch(() => popoverFallback(all));
+    }
+    // Live push: the game's socket.io "liveStatusUpdate" — drugUsed carries drugCooldown (s),
+    // energyChanged carries boosterCooldown (ms). Moves the bars for consumes made in any tab.
+    function hookLiveStatus(tries) {
+        const s = typeof socket !== 'undefined' ? socket : window.socket; // eslint-disable-line no-undef
+        if (!s || typeof s.on !== 'function') { if (tries > 0) setTimeout(() => hookLiveStatus(tries - 1), 500); return; }
+        s.on('liveStatusUpdate', (d) => {
+            if (!d) return;
+            if (d.eventType === 'drugUsed') applyServerEnd('drug', STATUS_END.drug(d));
+            else if (d.eventType === 'energyChanged' && d.boosterCooldown) applyServerEnd('booster', STATUS_END.booster(d));
+            else return;
+            render();
+        });
     }
     const cdRemaining = (g) => (g.cooldownEnd ? Math.max(0, (g.cooldownEnd - Date.now()) / 1000) : 0);
     // 2s tolerance so an exact-cap readout still counts as maxed
@@ -504,11 +584,16 @@
     renderRows();
     snapshotTrainButtons(); // capture pristine "Train" labels before a click can flip them to "Please wait"
     document.addEventListener('submit', onTrainSubmit, true); // intercept the native workout POSTs
-    // bootstrap can lag document-idle — wait for it (≤5s), then seed both cooldown groups
-    (function waitBoot(tries) {
-        if (window.bootstrap && bootstrap.Popover) { seedCooldown(GROUPS.drug); seedCooldown(GROUPS.booster); return; }
+    // seed both clocks from /user/status; any group it can't set falls back to the popover read,
+    // which needs bootstrap (it can lag document-idle — wait ≤5s)
+    const seedPopovers = (names) => (function waitBoot(tries) {
+        if (window.bootstrap && bootstrap.Popover) { names.forEach((n) => seedCooldown(GROUPS[n])); return; }
         if (tries > 0) setTimeout(() => waitBoot(tries - 1), 500);
     })(10);
+    syncFromStatus()
+        .then((set) => seedPopovers(Object.keys(GROUPS).filter((n) => !set.includes(n))))
+        .catch(() => seedPopovers(Object.keys(GROUPS)));
+    hookLiveStatus(20);
     setInterval(render, 1000);
     setInterval(reconcileAll, RECONCILE_MS);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reconcileAll(); });
