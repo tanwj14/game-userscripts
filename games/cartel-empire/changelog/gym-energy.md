@@ -1,5 +1,27 @@
 # Changelog — Cartel Empire Gym Energy
 
+## [2.2.0]
+
+- **Fixed: the booster bar lagged 25–65s after a drink.** Drink messages carry
+  no cooldown time, so the widget fell back to re-reading the navbar popover,
+  which is client-side state that lags AJAX consumes by up to ~a minute: the
+  first re-read got the old value and the bar only caught up on a later retry.
+  A drink from zero cooldown (icon hidden) never updated until a reload.
+- **Cooldowns now come from the game's own `/user/status` JSON** — the same
+  endpoint the navbar icons poll. Captured live: `drugCooldown` is epoch
+  **seconds**, `boosterCooldown` is epoch **milliseconds**. Used for the
+  initial seed, the 60s/tab-focus reconcile, and right after every consume
+  (re-read at 0 / 1.5 / 4s until the cooldown has grown; normally the first
+  read, ~250ms). A last read that would still roll a fresh message-parsed
+  clock back is ignored until the next reconcile. The max-rejection path also
+  pulls the exact overshoot from it instead of the cap estimate.
+- **Live socket push.** The widget also listens to the game's socket.io
+  `liveStatusUpdate` — `drugUsed` (drugCooldown, s) and `energyChanged`
+  (boosterCooldown, ms) — so consumes made in another tab move the bars too.
+- The popover read stays as a fallback for any group `/user/status` can't
+  supply (request fails or a field disappears), so a game-side API change
+  degrades to the 2.1.0 behaviour rather than breaking.
+
 ## [2.1.0]
 
 - Small ↻ refresh button at the right of the panel title — reloads the page.
