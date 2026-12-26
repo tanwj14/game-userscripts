@@ -37,8 +37,9 @@ revealed, which would otherwise wipe the memory.
   = `{ value, status, shape, map_type }` (11 x 6, `value` 1 to 66), `possible_shapes`
   (every rotation as a 0/1 map) and `rewards[]` (the shapes on this board,
   `status: "complete"` once found).
-- Tile status seen live: `available`, `miss`, `complete`. `hit` is from the game's
-  `views.js`, not yet seen in a response. Dusted boards are also not yet seen live.
+- Tile status: `available`, `miss`, `hit`, `complete`. A hit does not say which shape it is.
+- Dusted boards (`is_upgraded: true`) can hold `magical_hat`, which `possible_shapes`
+  leaves out. Its four directions are hard-coded from the legend image and the game's CSS.
 - DOM: `.snowballShowdownView-layer.tiles .snowballShowdownView-board-row-cell[data-index=value]`.
 - Solver test: `node games/mousehunt/dev/test-snowball-solver.js [games]`.
 

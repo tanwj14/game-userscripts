@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MouseHunt - Snowball Showdown Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0
+// @version      1.0.1
 // @description  Shows the hit chance on every Snowball Showdown square and marks the best one to throw at next.
 // @author       tanwj14
 // @match        https://www.mousehuntgame.com/*
@@ -145,17 +145,31 @@
         return { chance, best, exact };
     }
 
+    // Dusted-only shape the server leaves out of possible_shapes. Directions are from the game's CSS.
+    const EXTRA_SHAPES = [{
+        type: 'magical_hat',
+        maps: {
+            default: [[0, 1, 1, 0], [0, 1, 1, 0], [1, 1, 1, 1]],
+            down: [[1, 1, 1, 1], [0, 1, 1, 0], [0, 1, 1, 0]],
+            right: [[1, 0, 0], [1, 1, 1], [1, 1, 1], [1, 0, 0]],
+            left: [[0, 0, 1], [1, 1, 1], [1, 1, 1], [0, 0, 1]],
+        },
+    }];
+
     // Server game object -> solver board. `value` is the 1-based square number the DOM uses.
     function toBoard(game) {
         const rows = game.board_rows.map((r) => r.data);
         const tiles = rows.flat();
-        const known = Object.values(game.possible_shapes);
+        const known = Object.values(game.possible_shapes).concat(EXTRA_SHAPES);
+        const left = game.rewards.filter((r) => r.status !== 'complete');
+        const shapes = left.map((r) => known.find((s) => s.type === r.type));
         return {
             width: rows[0].length,
             height: rows.length,
             index: tiles.map((t) => String(t.value)),
             cells: tiles.map((t) => (t.status === 'available' ? 'open' : t.status === 'hit' ? 'hit' : 'blocked')),
-            shapes: game.rewards.filter((r) => r.status !== 'complete').map((r) => known.find((s) => s.type === r.type)),
+            shapes,
+            unknown: left.filter((r, i) => !shapes[i]).map((r) => r.name || r.type),
         };
     }
 
@@ -167,14 +181,16 @@
     // ---- Page ----
 
     let hints = {};   // data-index -> { text, best }
+    let note = '';    // shown above the shape list when there are no hints
 
     function ingest(game) {
         if (!game || !Array.isArray(game.board_rows)) return;
         hints = {};
+        note = '';
         try {
             if (game.is_active && !game.is_complete) {
                 const board = toBoard(game);
-                const res = solve(board);
+                const res = board.unknown.length ? null : solve(board);
                 if (res) {
                     board.cells.forEach((c, i) => {
                         if (c !== 'open') return;
@@ -185,10 +201,14 @@
                         hints[board.index[i]] = { text, best: i === res.best };
                     });
                 } else {
-                    console.warn('[Snowball Showdown Helper] No layout fits this board, so no hints.');
+                    note = board.unknown.length
+                        ? `No hints: the helper doesn't know the ${board.unknown.join(' or ')} yet.`
+                        : 'No hints: nothing the helper knows fits this board.';
                 }
             }
         } catch (e) {
+            hints = {};
+            note = "No hints: the helper couldn't read this board.";
             console.warn('[Snowball Showdown Helper]', e);
         }
         scheduleRender();
@@ -207,7 +227,21 @@
         return origOpen.apply(this, arguments);
     };
 
+    function renderNote() {
+        const legend = document.querySelector('.snowballShowdownView-rewardsContainer');
+        let el = document.querySelector('.mhsb-note');
+        if (!note || !legend) { if (el) el.remove(); return; }
+        if (!el || el.nextElementSibling !== legend) {
+            if (el) el.remove();
+            el = document.createElement('div');
+            el.className = 'mhsb-note';
+            legend.before(el);
+        }
+        if (el.textContent !== note) el.textContent = note;
+    }
+
     function render() {
+        renderNote();
         for (const el of document.querySelectorAll('.snowballShowdownView-layer.tiles .snowballShowdownView-board-row-cell[data-index]')) {
             const hint = hints[el.dataset.index];
             let tag = el.querySelector(':scope > .mhsb-hint');
@@ -238,6 +272,7 @@
                 padding:1px 4px; border-radius:4px; }
             .mhsb-hint.mhsb-best { inset:2px; display:flex; align-items:center; justify-content:center;
                 background:rgba(10,70,30,.85); border:3px solid #3dff7a; box-shadow:0 0 12px #3dff7a; color:#3dff7a; }
+            .mhsb-note { background:#fff3cd; color:#5c4400; font:bold 12px/1.3 sans-serif; text-align:center; padding:6px; }
         `;
         document.head.appendChild(s);
         // The game redraws the board on open and new game, which drops the tags.

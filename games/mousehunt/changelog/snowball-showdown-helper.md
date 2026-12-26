@@ -2,6 +2,12 @@
 
 All notable changes to this userscript. Versions follow the `@version` header.
 
+## [1.0.1]
+
+- Fix: no hints on Dusted boards with the Magical Holiday Hat, which the game leaves
+  out of its shape list.
+- If a shape is unknown, say so under the board instead of showing nothing.
+
 ## [1.0.0]
 
 - First release. Shows the hit chance on every square, marks the best next throw,
