@@ -15,9 +15,12 @@ const SHAPES = {
     wreath: [[[1,1,1],[1,0,1],[1,1,1]]],
     candle: [[[0,1,0],[0,1,0],[1,1,1]], [[1,0,0],[1,1,1],[1,0,0]], [[0,0,1],[1,1,1],[0,0,1]], [[1,1,1],[0,1,0],[0,1,0]]],
     cookie: [[[1,1],[1,0],[1,1]], [[1,1],[0,1],[1,1]], [[1,0,1],[1,1,1]], [[1,1,1],[1,0,1]]],
+    magical_hat: [[[0,1,1,0],[0,1,1,0],[1,1,1,1]], [[1,1,1,1],[0,1,1,0],[0,1,1,0]],
+        [[1,0,0],[1,1,1],[1,1,1],[1,0,0]], [[0,0,1],[1,1,1],[1,1,1],[0,0,1]]],
 };
 const W = 11, H = 6;
-const possible_shapes = Object.fromEntries(Object.entries(SHAPES).map(([type, m]) => [type, { type, maps: { ...m } }]));
+// The server never lists the hat, so the script has to know it.
+const possible_shapes = Object.fromEntries(Object.entries(SHAPES).filter(([type]) => type !== 'magical_hat').map(([type, m]) => [type, { type, maps: { ...m } }]));
 const game = (types, status = {}, done = []) => ({
     possible_shapes,
     rewards: types.map((type) => ({ type, status: done.includes(type) ? 'complete' : '' })),
@@ -72,6 +75,14 @@ for (const [types, status] of [
 const live = { 14: 'complete', 23: 'complete', 24: 'complete', 25: 'complete', 36: 'complete', 26: 'miss', 35: 'miss' };
 const r = solve(toBoard(game(['candle', 'candy_cane', 'holiday_tree', 'wreath'], live, ['candle'])));
 assert(r.exact && [30, 41].includes(r.best) && Math.round(r.chance[r.best] * 100) === 64);
+
+// Dusted board with the hat, live 2026-12-27.
+const dusted = toBoard(game(['large_gift', 'magical_hat', 'small_gift', 'yule_log'], { 13: 'miss', 25: 'miss', 35: 'hit' }));
+assert.deepStrictEqual(dusted.unknown, []);
+assert(solve(dusted));
+
+// A shape nobody knows is named, not crashed on.
+assert.deepStrictEqual(toBoard(game(['wreath', 'mystery'])).unknown, ['mystery']);
 
 // Boards no layout fits give null.
 assert.strictEqual(solve(toBoard(game(['wreath'], Object.fromEntries(Array.from({ length: 66 }, (_, i) => [i + 1, 'miss']))))), null);
