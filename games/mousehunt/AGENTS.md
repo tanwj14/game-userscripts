@@ -41,6 +41,8 @@ revealed, which would otherwise wipe the memory.
 - Dusted boards (`is_upgraded: true`) can hold `magical_hat`, which `possible_shapes`
   leaves out. Its four directions are hard-coded from the legend image and the game's CSS.
 - DOM: `.snowballShowdownView-layer.tiles .snowballShowdownView-board-row-cell[data-index=value]`.
+- 32 logged normal boards (2026-12-27): nothing ever in the last column. No other clear bias in
+  position, direction or spacing. Smarter throw choice than "best odds" did not help in simulation.
 - Study log: `localStorage.mhSnowballShowdownLog` = `{ on, left, boards[] }`. Row format is in
   `record()`. Finished boards carry `layout` as `[shape, map_type, top-left square]`.
 - Solver and log test: `node games/mousehunt/dev/test-snowball-solver.js [games]`.

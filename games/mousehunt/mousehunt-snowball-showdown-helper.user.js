@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MouseHunt - Snowball Showdown Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.0.2
+// @version      1.0.3
 // @description  Shows the hit chance on every Snowball Showdown square and marks the best one to throw at next.
 // @author       tanwj14
 // @match        https://www.mousehuntgame.com/*
@@ -145,6 +145,17 @@
         return { chance, best, exact };
     }
 
+    // The game never put a shape in the last column in 32 logged boards (random would fill ~39
+    // squares there), so skip it unless this board shows otherwise.
+    function solveSkippingLastColumn(board) {
+        if (!board.lastColumnUsed) {
+            const cells = board.cells.map((c, i) => (i % board.width === board.width - 1 ? 'blocked' : c));
+            const res = solve({ ...board, cells });
+            if (res) return { ...res, skipped: true };
+        }
+        return solve(board);
+    }
+
     // Dusted-only shape the server leaves out of possible_shapes. Directions are from the game's CSS.
     const EXTRA_SHAPES = [{
         type: 'magical_hat',
@@ -166,6 +177,7 @@
         return {
             width: rows[0].length,
             height: rows.length,
+            lastColumnUsed: rows.some((r) => ['hit', 'complete'].includes(r.at(-1).status)),
             index: tiles.map((t) => String(t.value)),
             cells: tiles.map((t) => (t.status === 'available' ? 'open' : t.status === 'hit' ? 'hit' : 'blocked')),
             shapes,
@@ -175,7 +187,7 @@
 
     // ---- Study log (no DOM) ----
 
-    const VERSION = '1.0.2';
+    const VERSION = '1.0.3';
     const LOG_BOARDS = 100;   // logging turns itself off after this many finished boards
     const newLog = () => ({ on: false, left: 0, boards: [] });
     const TILE = { available: '.', miss: 'm', hit: 'H', complete: 'C' };
@@ -230,7 +242,7 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { solve, toBoard, newLog, turnLog, record, LOG_BOARDS };
+        module.exports = { solve, solveSkippingLastColumn, toBoard, newLog, turnLog, record, LOG_BOARDS };
         return;
     }
 
@@ -265,7 +277,7 @@
         try {
             if (game.is_active && !game.is_complete) {
                 const board = toBoard(game);
-                const res = board.unknown.length ? null : solve(board);
+                const res = board.unknown.length ? null : solveSkippingLastColumn(board);
                 if (res) {
                     lastNext = { best: Number(board.index[res.best]), pct: {} };
                     board.cells.forEach((c, i) => {
@@ -274,7 +286,7 @@
                         let pct = Math.round(res.chance[i] * 100);
                         // Only a full count can promise a certain hit or miss.
                         if (pct === 100 && !(res.exact && res.chance[i] === 1)) pct = 99;
-                        const text = pct === 0 && !(res.exact && res.chance[i] === 0) ? '<1%' : pct + '%';
+                        const text = pct === 0 && !(res.exact && res.chance[i] === 0 && !(res.skipped && i % board.width === board.width - 1)) ? '<1%' : pct + '%';
                         hints[board.index[i]] = { text, best: i === res.best };
                     });
                 } else {

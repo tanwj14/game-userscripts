@@ -1,6 +1,6 @@
 // Solver checks + simulated games. Run: node games/mousehunt/dev/test-snowball-solver.js [games]
 const assert = require('node:assert');
-const { solve, toBoard, newLog, turnLog, record, LOG_BOARDS } = require('../mousehunt-snowball-showdown-helper.user.js');
+const { solve, solveSkippingLastColumn, toBoard, newLog, turnLog, record, LOG_BOARDS } = require('../mousehunt-snowball-showdown-helper.user.js');
 
 // Shape maps as served by snowball_showdown.php (2026-12-27).
 const SHAPES = {
@@ -88,6 +88,24 @@ assert.deepStrictEqual(toBoard(game(['wreath', 'mystery'])).unknown, ['mystery']
 assert.strictEqual(solve(toBoard(game(['wreath'], Object.fromEntries(Array.from({ length: 66 }, (_, i) => [i + 1, 'miss']))))), null);
 console.log('solver matches brute force');
 
+// Last column: skipped by default, used again once this board shows it is in play.
+{
+    const col = (r) => r.chance.filter((_, i) => i % W === W - 1);
+    const types = ['small_gift', 'yule_log'];
+    const plain = solveSkippingLastColumn(toBoard(game(types)));
+    assert(plain.skipped && col(plain).every((c) => c === 0));
+    for (const s of ['hit', 'complete']) {
+        const used = solveSkippingLastColumn(toBoard(game(types, { 33: s })));
+        assert(!used.skipped && col(used).some((c) => c > 0));
+    }
+    // Only the last two columns are left, so the gift must reach into the last one.
+    const status = {};
+    for (let v = 1; v <= W * H; v++) if ((v - 1) % W < W - 2) status[v] = 'miss';
+    const forced = solveSkippingLastColumn(toBoard(game(['small_gift'], status)));
+    assert(forced && !forced.skipped);
+    console.log('last column ok');
+}
+
 // ---- Study log ----
 {
     const types = ['small_gift', 'wreath'];
@@ -134,13 +152,14 @@ for (let g = 0; g < N; g++) {
     let truth;
     do {
         const types = Object.keys(SHAPES).sort(() => Math.random() - 0.5).slice(0, 4);
-        truth = types.map((type) => ({ type, at: pick(placements(type)) }));
+        const inPlay = (at) => at.every((v) => v % W !== 0);
+        truth = types.map((type) => ({ type, at: pick(placements(type).filter(inPlay)) }));
     } while (new Set(truth.flatMap((t) => t.at)).size !== truth.flatMap((t) => t.at).length);
     const status = {}, done = [];
     let miss = 0;
     while (done.length < 4) {
         const t0 = performance.now();
-        const res = solve(toBoard(game(truth.map((t) => t.type), status, done)));
+        const res = solveSkippingLastColumn(toBoard(game(truth.map((t) => t.type), status, done)));
         times.push(performance.now() - t0);
         assert(res, 'true layout was ruled out');
         if (!res.exact) sampled++;

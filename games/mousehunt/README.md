@@ -42,7 +42,8 @@ hidden shapes can still be and tells you where to throw next.
 
 **[Click here to install](https://raw.githubusercontent.com/tanwj14/game-userscripts/main/games/mousehunt/mousehunt-snowball-showdown-helper.user.js)**, then reload MouseHunt and open Snowball Showdown.
 
-The chances assume shapes never overlap and every layout is equally likely.
+The chances assume shapes never overlap, never touch the last column (none did in 32 logged
+boards), and are otherwise placed at random.
 
 ## Development
 

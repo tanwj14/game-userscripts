@@ -2,6 +2,11 @@
 
 All notable changes to this userscript. Versions follow the `@version` header.
 
+## [1.0.3]
+
+- Skip the last column, which the game never used in 32 logged boards. Saves about 0.6
+  throws a board. Goes back to the full board if a shape does show up there.
+
 ## [1.0.2]
 
 - Study log: records each throw, its hint and the finished layout, to check and improve
