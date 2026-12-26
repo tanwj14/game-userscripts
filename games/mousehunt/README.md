@@ -28,10 +28,25 @@ Updates install automatically via the `@updateURL` header.
   installing it can't be recovered, because the server doesn't send them again.
 - Read-only: it never clicks or sends requests for you.
 
+# MouseHunt: Snowball Showdown Helper
+
+A second userscript, for the winter **Snowball Showdown** game. It works out where the
+hidden shapes can still be and tells you where to throw next.
+
+- Every open square shows its chance of being a hit. The best one is marked **THROW**.
+- The chances update after every throw, so hits lead you to the rest of the shape.
+- Works mid-board: the game sends the full board each time, so nothing has to be remembered.
+- It never clicks or throws for you.
+
+**[Click here to install](https://raw.githubusercontent.com/tanwj14/game-userscripts/main/games/mousehunt/mousehunt-snowball-showdown-helper.user.js)**, then reload MouseHunt and open Snowball Showdown.
+
+The chances assume shapes never overlap and every layout is equally likely.
+
 ## Development
 
 See [AGENTS.md](AGENTS.md).
 
 ## Changelog
 
-See [changelog/spooky-shuffle-memory.md](changelog/spooky-shuffle-memory.md).
+See [Spooky Shuffle Memory](changelog/spooky-shuffle-memory.md) and
+[Snowball Showdown Helper](changelog/snowball-showdown-helper.md).

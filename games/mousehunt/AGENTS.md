@@ -1,7 +1,7 @@
 # AGENTS.md — MouseHunt
 
-Game-specific development context for `mousehunt-spooky-shuffle-memory.user.js`. For
-the shared shipping workflow, see the [root AGENTS.md](../../AGENTS.md).
+Game-specific development context for `mousehunt-spooky-shuffle-memory.user.js` and
+`mousehunt-snowball-showdown-helper.user.js`. For the shared shipping workflow, see the [root AGENTS.md](../../AGENTS.md).
 
 ## Spooky Shuffle (captured live 2026-11-03)
 
@@ -27,6 +27,20 @@ Memory clears on an `action=new_game` request, `is_complete`, a change in card c
 whose name differs from the remembered one (a new board). It does **not** clear
 when no card has been revealed yet: reopening the popup mid-game sends nothing
 revealed, which would otherwise wipe the memory.
+
+## Snowball Showdown (captured live 2026-12-27)
+
+- jQuery XHR to `/managers/ajax/events/snowball_showdown.php`. Actions: `show_field`
+  (read only, sent when the popup opens), `make_guess&guess=N` (1 snowball),
+  `start_game`, `start_upgraded_game` (1 dust).
+- Every response carries the full state in `snowball_showdown_game`: `board_rows[].data[]`
+  = `{ value, status, shape, map_type }` (11 x 6, `value` 1 to 66), `possible_shapes`
+  (every rotation as a 0/1 map) and `rewards[]` (the shapes on this board,
+  `status: "complete"` once found).
+- Tile status seen live: `available`, `miss`, `complete`. `hit` is from the game's
+  `views.js`, not yet seen in a response. Dusted boards are also not yet seen live.
+- DOM: `.snowballShowdownView-layer.tiles .snowballShowdownView-board-row-cell[data-index=value]`.
+- Solver test: `node games/mousehunt/dev/test-snowball-solver.js [games]`.
 
 ## Dev probes
 
