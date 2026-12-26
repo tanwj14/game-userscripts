@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MouseHunt - Snowball Showdown Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.0.1
+// @version      1.0.2
 // @description  Shows the hit chance on every Snowball Showdown square and marks the best one to throw at next.
 // @author       tanwj14
 // @match        https://www.mousehuntgame.com/*
@@ -173,8 +173,64 @@
         };
     }
 
+    // ---- Study log (no DOM) ----
+
+    const VERSION = '1.0.2';
+    const LOG_BOARDS = 100;   // logging turns itself off after this many finished boards
+    const newLog = () => ({ on: false, left: 0, boards: [] });
+    const TILE = { available: '.', miss: 'm', hit: 'H', complete: 'C' };
+
+    function turnLog(log, on) {
+        log.on = on;
+        if (on) log.left = LOG_BOARDS;
+        // Throws made while off must not be matched to an old hint.
+        const open = log.boards.at(-1);
+        if (open && !open.done) open.next = null;
+    }
+
+    // Adds what changed since the last response. `next` is the hint now on screen:
+    // { best, pct: { [square]: percent } }. Returns true if the log changed.
+    function record(log, game, next, now) {
+        if (!log.on) return false;
+        const tiles = game.board_rows.flatMap((r) => r.data);
+        const grid = tiles.map((t) => TILE[t.status] || '?').join('');
+        const shapes = game.rewards.map((r) => r.type).join(',');
+        const layout = () => tiles.filter((t) => t.shape).map((t) => [t.shape, t.map_type, t.value]);
+        let b = log.boards.at(-1);
+
+        const same = b && b.shapes === shapes && b.dusted === !!game.is_upgraded;
+        if (b && b.done && game.is_complete && same && JSON.stringify(b.layout) === JSON.stringify(layout())) return false;
+        if (!b || b.done || !same) {
+            // `start` shows whether the board was already part-played.
+            b = { v: VERSION, begun: now, dusted: !!game.is_upgraded, shapes, start: grid, grid, throws: [], done: false };
+            log.boards.push(b);
+        } else {
+            // A late response from before the last throw.
+            if ([...b.grid].some((c, i) => c !== '.' && grid[i] === '.')) return false;
+            const thrown = tiles.filter((t, i) => b.grid[i] === '.' && grid[i] !== '.');
+            for (const t of thrown) {
+                const h = b.next;
+                // [square, result, its %, recommended square, recommended %, throws seen at once if over 1]
+                const row = [t.value, TILE[t.status] || '?', h ? h.pct[t.value] : null, h ? h.best : null, h ? h.pct[h.best] : null];
+                if (thrown.length > 1) row.push(thrown.length);
+                b.throws.push(row);
+            }
+            b.grid = grid;
+        }
+        b.next = next;
+        if (game.is_complete) {
+            b.done = true;
+            b.ended = now;
+            b.layout = layout();
+            delete b.next;
+            log.left--;
+            if (log.left <= 0) log.on = false;
+        }
+        return true;
+    }
+
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { solve, toBoard };
+        module.exports = { solve, toBoard, newLog, turnLog, record, LOG_BOARDS };
         return;
     }
 
@@ -183,8 +239,27 @@
     let hints = {};   // data-index -> { text, best }
     let note = '';    // shown above the shape list when there are no hints
 
+    const LOG_KEY = 'mhSnowballShowdownLog';
+    let lastGame = null;
+    let lastNext = null;
+    let logError = false;
+
+    // Read fresh each time, so two open tabs share one log.
+    function loadLog() {
+        try { return JSON.parse(localStorage.getItem(LOG_KEY)) || newLog(); } catch { return newLog(); }
+    }
+    function saveLog(log) {
+        try { localStorage.setItem(LOG_KEY, JSON.stringify(log)); logError = false; } catch { logError = true; }
+    }
+    function logBoard() {
+        const log = loadLog();
+        if (record(log, lastGame, lastNext, Date.now())) saveLog(log);
+    }
+
     function ingest(game) {
         if (!game || !Array.isArray(game.board_rows)) return;
+        lastGame = game;
+        lastNext = null;
         hints = {};
         note = '';
         try {
@@ -192,8 +267,10 @@
                 const board = toBoard(game);
                 const res = board.unknown.length ? null : solve(board);
                 if (res) {
+                    lastNext = { best: Number(board.index[res.best]), pct: {} };
                     board.cells.forEach((c, i) => {
                         if (c !== 'open') return;
+                        lastNext.pct[board.index[i]] = Math.round(res.chance[i] * 1000) / 10;
                         let pct = Math.round(res.chance[i] * 100);
                         // Only a full count can promise a certain hit or miss.
                         if (pct === 100 && !(res.exact && res.chance[i] === 1)) pct = 99;
@@ -211,6 +288,7 @@
             note = "No hints: the helper couldn't read this board.";
             console.warn('[Snowball Showdown Helper]', e);
         }
+        try { logBoard(); } catch (e) { console.warn('[Snowball Showdown Helper] log', e); }
         scheduleRender();
     }
 
@@ -240,8 +318,43 @@
         if (el.textContent !== note) el.textContent = note;
     }
 
+    function renderLogBar() {
+        const legend = document.querySelector('.snowballShowdownView-rewardsContainer');
+        if (!legend) return;
+        let bar = document.querySelector('.mhsb-log');
+        if (!bar || bar.previousElementSibling !== legend) {
+            if (bar) bar.remove();
+            bar = document.createElement('div');
+            bar.className = 'mhsb-log';
+            const label = document.createElement('span');
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                const log = loadLog();
+                turnLog(log, !log.on);
+                saveLog(log);
+                if (log.on && lastGame) logBoard();
+                render();
+            });
+            bar.append(label, button);
+            legend.after(bar);
+        }
+        const log = loadLog();
+        const done = log.boards.filter((b) => b.done).length;
+        const saved = `${done} finished board${done === 1 ? '' : 's'} saved`;
+        const text = logError ? "Study log: couldn't save, browser storage is full"
+            : log.on ? `Study log is on: ${saved}, stops after ${log.left} more`
+                : `Study log is off: ${saved}`;
+        const [label, button] = bar.children;
+        if (label.textContent !== text) label.textContent = text;
+        const action = log.on ? 'Turn off' : 'Turn on';
+        if (button.textContent !== action) button.textContent = action;
+    }
+
     function render() {
         renderNote();
+        renderLogBar();
         for (const el of document.querySelectorAll('.snowballShowdownView-layer.tiles .snowballShowdownView-board-row-cell[data-index]')) {
             const hint = hints[el.dataset.index];
             let tag = el.querySelector(':scope > .mhsb-hint');
@@ -273,6 +386,9 @@
             .mhsb-hint.mhsb-best { inset:2px; display:flex; align-items:center; justify-content:center;
                 background:rgba(10,70,30,.85); border:3px solid #3dff7a; box-shadow:0 0 12px #3dff7a; color:#3dff7a; }
             .mhsb-note { background:#fff3cd; color:#5c4400; font:bold 12px/1.3 sans-serif; text-align:center; padding:6px; }
+            .mhsb-log { display:flex; align-items:center; justify-content:space-between; padding:6px 10px;
+                background:#eef4fb; color:#234; font:12px/1.3 sans-serif; }
+            .mhsb-log button { cursor:pointer; font:bold 12px sans-serif; padding:3px 10px; }
         `;
         document.head.appendChild(s);
         // The game redraws the board on open and new game, which drops the tags.

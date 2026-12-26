@@ -1,6 +1,6 @@
 // Solver checks + simulated games. Run: node games/mousehunt/dev/test-snowball-solver.js [games]
 const assert = require('node:assert');
-const { solve, toBoard } = require('../mousehunt-snowball-showdown-helper.user.js');
+const { solve, toBoard, newLog, turnLog, record, LOG_BOARDS } = require('../mousehunt-snowball-showdown-helper.user.js');
 
 // Shape maps as served by snowball_showdown.php (2026-12-27).
 const SHAPES = {
@@ -87,6 +87,44 @@ assert.deepStrictEqual(toBoard(game(['wreath', 'mystery'])).unknown, ['mystery']
 // Boards no layout fits give null.
 assert.strictEqual(solve(toBoard(game(['wreath'], Object.fromEntries(Array.from({ length: 66 }, (_, i) => [i + 1, 'miss']))))), null);
 console.log('solver matches brute force');
+
+// ---- Study log ----
+{
+    const types = ['small_gift', 'wreath'];
+    const hint = { best: 1, pct: { 1: 80, 2: 60, 5: 10 } };
+    const log = newLog();
+    assert.strictEqual(record(log, game(types), hint, 1), false);   // off by default
+    turnLog(log, true);
+    record(log, game(types), hint, 1);
+    record(log, game(types, { 1: 'hit' }), hint, 2);
+    record(log, game(types, { 1: 'hit' }), hint, 3);                 // same state again (second tab)
+    record(log, game(types), hint, 4);                               // late response
+    record(log, game(types, { 1: 'hit', 5: 'miss' }), hint, 5);
+    assert.deepStrictEqual(log.boards[0].throws, [[1, 'H', 80, 1, 80], [5, 'm', 10, 1, 80]]);
+
+    turnLog(log, false);
+    assert.strictEqual(record(log, game(types, { 1: 'hit', 5: 'miss', 2: 'hit' }), hint, 6), false);
+    turnLog(log, true);
+    record(log, game(types, { 1: 'hit', 5: 'miss', 2: 'hit' }), hint, 7);
+    assert.deepStrictEqual(log.boards[0].throws.at(-1), [2, 'H', null, null, null]);
+
+    const over = game(types, { 1: 'complete', 5: 'miss', 2: 'complete', 12: 'complete' });
+    over.is_complete = true;
+    over.board_rows[0].data[0].shape = 'small_gift';
+    over.board_rows[0].data[0].map_type = 'default';
+    record(log, over, null, 8);
+    record(log, over, null, 9);
+    assert.strictEqual(log.boards.length, 1);
+    assert.deepStrictEqual(log.boards[0].layout, [['small_gift', 'default', 1]]);
+    assert.strictEqual(log.left, LOG_BOARDS - 1);
+
+    record(log, game(types), hint, 10);                              // next board, same shapes
+    assert.strictEqual(log.boards.length, 2);
+    log.left = 1;
+    record(log, over, null, 11);
+    assert.strictEqual(log.on, false);                               // stops by itself
+    console.log('study log ok');
+}
 
 const pick = (a) => a[(Math.random() * a.length) | 0];
 const N = Number(process.argv[2] || 100);

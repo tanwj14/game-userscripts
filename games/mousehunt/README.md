@@ -37,6 +37,8 @@ hidden shapes can still be and tells you where to throw next.
 - The chances update after every throw, so hits lead you to the rest of the shape.
 - Works mid-board: the game sends the full board each time, so nothing has to be remembered.
 - It never clicks or throws for you.
+- Optional study log (switch under the board, off by default) saves throws and finished
+  layouts in your browser only. It turns itself off after 100 boards.
 
 **[Click here to install](https://raw.githubusercontent.com/tanwj14/game-userscripts/main/games/mousehunt/mousehunt-snowball-showdown-helper.user.js)**, then reload MouseHunt and open Snowball Showdown.
 
